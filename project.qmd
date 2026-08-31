@@ -1,0 +1,139 @@
+---
+title: "Baseball Project"
+author: "Javier Mercado"
+format: html
+execute:
+  echo: false
+---
+
+```{r}
+#| label: setup
+#| message: false
+
+library(tidyverse)
+library(plotly)
+
+hr_data <- read_csv("data/home_runs_batted_balls_2024.csv")
+```
+
+```{r}
+#| label: plot-hr-zone
+#| message: false
+#| warning: false
+
+p_zone <- hr_data |> 
+  drop_na(launch_speed, launch_angle, hit_distance_sc) |> 
+  mutate(
+    zone_tooltip = paste0(
+      "<b>", player_name, "</b><br>",
+      "Exit Velo: ", round(launch_speed, 1), " mph<br>",
+      "Launch Angle: ", round(launch_angle, 1), "°<br>",
+      "Distance: ", round(hit_distance_sc, 0), " ft<br>",
+      "Date: ", game_date
+    )
+  ) |> 
+  ggplot(aes(x = launch_speed, y = launch_angle, color = hit_distance_sc, text = zone_tooltip)) +
+  geom_point(alpha = 0.5, size = 1.6) +
+  scale_color_viridis_c(option = "inferno", name = "Distance (ft)") +
+  scale_x_continuous(breaks = seq(85, 120, by = 5), labels = \(x) paste0(x, " mph")) +
+  scale_y_continuous(breaks = seq(15, 50, by = 5), labels = \(x) paste0(x, "°")) +
+  labs(
+    title = "Statcast 2024: Anatomy of a Major League Home Run",
+    x = "Exit Velocity",
+    y = "Launch Angle"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    legend.position = "right"
+  )
+
+ggplotly(p_zone, tooltip = "text")
+```
+
+```{r}
+#| label: plot-hr-spray-chart
+#| message: false
+#| warning: false
+
+# Filter to Yankee Stadium home runs and calculate projected landing coordinates
+ys_data <- hr_data |> 
+  filter(home_team == "NYY") |> 
+  drop_na(hc_x, hc_y, hit_distance_sc, launch_speed, launch_angle) |> 
+  mutate(
+    # Direction in radians from home plate: 0 = CF, negative = LF, positive = RF
+    spray_angle = atan2(hc_x - 125.42, 198.27 - hc_y),
+    # Project true landing coordinates in the stands using Statcast distance
+    landing_x = hit_distance_sc * sin(spray_angle),
+    landing_y = hit_distance_sc * cos(spray_angle),
+    tooltip_text = paste0(
+      "<b>", player_name, "</b><br>",
+      "Distance: ", round(hit_distance_sc, 0), " ft<br>",
+      "Exit Velo: ", round(launch_speed, 1), " mph<br>",
+      "Launch Angle: ", round(launch_angle, 1), "°<br>",
+      "Date: ", game_date
+    )
+  )
+
+# Yankee Stadium outfield wall dimensions
+ys_fence_pts <- tribble(
+  ~angle_deg, ~dist_ft,
+  -45.0, 318, # Left Field pole
+  -35.0, 360,
+  -22.5, 399, # Left Center
+  -10.0, 408,
+  0.0, 408,  # Center Field
+  15.0, 395,
+  22.5, 385, # Right Center
+  35.0, 350,
+  45.0, 314  # Right Field (Short Porch)
+)
+
+ys_fence <- as_tibble(spline(ys_fence_pts$angle_deg, ys_fence_pts$dist_ft, n = 150)) |> 
+  rename(angle_deg = x, dist_ft = y) |> 
+  mutate(
+    rad = angle_deg * pi / 180,
+    x = dist_ft * sin(rad),
+    y = dist_ft * cos(rad)
+  )
+
+# Infield diamond
+diamond <- tibble(
+  x = c(0, 63.64, 0, -63.64, 0),
+  y = c(0, 63.64, 127.28, 63.64, 0)
+)
+
+p_ys <- ggplot() +
+  # Foul lines (318 LF, 314 RF)
+  geom_segment(aes(x = 0, y = 0, xend = -318 * sin(pi/4), yend = 318 * cos(pi/4)), color = "grey50", linewidth = 0.8) +
+  geom_segment(aes(x = 0, y = 0, xend = 314 * sin(pi/4), yend = 314 * cos(pi/4)), color = "grey50", linewidth = 0.8) +
+  # Infield diamond & Yankee Stadium outfield fence
+  geom_path(data = diamond, aes(x = x, y = y), color = "grey60", linewidth = 0.6) +
+  geom_path(data = ys_fence, aes(x = x, y = y), color = "#0C2340", linewidth = 1.2) +
+  # Dimension annotations
+  annotate("text", x = -240, y = 230, label = "318 ft", size = 3, color = "grey40") +
+  annotate("text", x = 0, y = 425, label = "408 ft", size = 3, color = "grey40") +
+  annotate("text", x = 240, y = 225, label = "314 ft (Short Porch)", size = 3, color = "#0C2340", fontface = "italic") +
+  # Home runs landed beyond the outfield wall
+  geom_point(
+    data = ys_data,
+    aes(x = landing_x, y = landing_y, color = hit_distance_sc, text = tooltip_text),
+    alpha = 0.7,
+    size = 2
+  ) +
+  scale_color_viridis_c(option = "inferno", name = "Distance (ft)") +
+  coord_fixed(xlim = c(-320, 320), ylim = c(-20, 500)) +
+  labs(
+    title = "2024 Home Runs at Yankee Stadium",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+    legend.position = "right",
+    plot.background = element_rect(fill = "white", color = NA)
+  )
+
+ggplotly(p_ys, tooltip = "text")
+```
